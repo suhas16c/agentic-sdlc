@@ -1,0 +1,28 @@
+{
+  "IsEncrypted": false,
+  "Values": {
+    "AzureWebJobsStorage": "UseDevelopmentStorage=true",
+    "FUNCTIONS_WORKER_RUNTIME": "python",
+    "COSMOS_ENDPOINT": "",
+    "COSMOS_DATABASE": "sdlc",
+    "BRONZE_ACCOUNT_URL": "",
+    "BRONZE_CONTAINER": "bronze",
+    "GITHUB_WEBHOOK_SECRET": "replace-locally",
+    "JIRA_WEBHOOK_SECRET": "replace-locally",
+    "KILL_SWITCH": "false",
+    "AGENT_MODE": "stub",
+    "PROJECT_ENDPOINT": "",
+    "MODEL_DEFAULT": "gpt-5-mini",
+    "MODEL_REASON": "gpt-5",
+    "RUN_TOKEN_CAP": "200000",
+    "ITERATION_CEILING": "5",
+    "REMEDIATION_CEILING": "3",
+    "GATE_ESCALATE_HOURS": "24",
+    "GATE_PARK_HOURS": "72",
+    "HEARTBEAT_STALE_MINUTES": "5",
+    "READY_STATUS": "Ready for Agent",
+    "GATE2_STATUS": "Gate 2 Approved",
+    "GATE3_STATUS": "Gate 3 Approved",
+    "CONFLUENCE_SPACE": "ENG"
+  }
+}

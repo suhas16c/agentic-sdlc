@@ -1,0 +1,66 @@
+# Derived from ADD section 7.3 and ADR-08. Remote MCP tool names can drift.
+# Atlassian names below are PROPOSED [VERIFY]; run create_agents.py --verify-tools.
+version: 1
+forbidden_substrings:
+  - merge
+servers:
+  github:
+    url: https://api.githubcopilot.com/mcp/
+    auth_env: GITHUB_PAT
+    verification: provider tool names must be checked live
+  atlassian:
+    url: https://mcp.atlassian.com/v1/mcp
+    verification: proposed tool names [VERIFY]; interactive OAuth is not wired on day one
+agents:
+  coder:
+    name: asdlc-coder
+    model: gpt-5-mini
+    prompts:
+      - L1_system.md
+      - L2_coder.md
+    allow:
+      github:
+        - github.read_repo
+        - github.create_branch
+        - github.commit
+        - github.open_pr
+        - github.update_pr
+        - github.read_pr
+        - github.read_checks
+      atlassian:
+        - jira.read_issue
+        - jira.comment
+        - jira.transition
+        - confluence.read_page
+  qe:
+    name: asdlc-qe
+    model: gpt-5-mini
+    prompts:
+      - L1_system.md
+      - L2_qe.md
+    allow:
+      github:
+        - github.read_pr
+        - github.read_checks
+        - github.dispatch_workflow
+      atlassian:
+        - jira.read_issue
+        - jira.comment
+        - jira.transition
+        - confluence.read_page
+  devops:
+    name: asdlc-devops
+    model: gpt-5-mini
+    prompts:
+      - L1_system.md
+      - L2_devops.md
+    allow:
+      github:
+        - github.read_pr
+        - github.read_checks
+        - github.dispatch_workflow
+      atlassian:
+        - jira.read_issue
+        - jira.comment
+        - jira.transition
+        - confluence.read_page

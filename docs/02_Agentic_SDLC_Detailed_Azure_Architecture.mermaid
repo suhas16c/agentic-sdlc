@@ -1,0 +1,193 @@
+%% ==========================================================================
+%% AGENTIC SDLC DELIVERY PLATFORM — DETAILED AZURE ARCHITECTURE (prod spoke)
+%% Landing-zone view: hub-spoke, private endpoints, zero public data paths.
+%% Solid = runtime flow · Dotted = governance/identity/audit · Thick = human gate
+%% ==========================================================================
+flowchart TB
+
+classDef ext fill:#F1F5F9,stroke:#475569,stroke-width:1.5px,color:#0F172A
+classDef hub fill:#FFFBEB,stroke:#B45309,stroke-width:1.5px,color:#78350F
+classDef az fill:#EFF6FF,stroke:#1D4ED8,stroke-width:1.5px,color:#1E3A8A
+classDef agent fill:#FFF7ED,stroke:#C2410C,stroke-width:1.5px,color:#7C2D12
+classDef mcp fill:#F5F3FF,stroke:#6D28D9,stroke-width:1.5px,color:#4C1D95
+classDef ai fill:#ECFDF5,stroke:#047857,stroke-width:1.5px,color:#064E3B
+classDef sec fill:#FDF2F8,stroke:#BE185D,stroke-width:1.5px,color:#831843
+classDef data fill:#FEFCE8,stroke:#A16207,stroke-width:1.5px,color:#713F12
+classDef gov fill:#F0F9FF,stroke:#0369A1,stroke-width:1.5px,color:#0C4A6E
+classDef gate fill:#FEF2F2,stroke:#B91C1C,stroke-width:2px,color:#7F1D1D
+
+subgraph EXTZ["EXTERNAL — SaaS systems of record and humans"]
+    direction LR
+    JIRA["Jira Cloud"]:::ext
+    CONF["Confluence Cloud"]:::ext
+    GH["GitHub Enterprise Cloud"]:::ext
+    TEAMS["Microsoft Teams<br/>adaptive-card approvals"]:::gate
+    HUM["Reviewers and approvers<br/>Compliance · Security · Release"]:::ext
+    ONCALL["On-call engineering<br/>Teams channel + PagerDuty"]:::ext
+end
+
+subgraph HUBZ["CONNECTIVITY SUBSCRIPTION — hub VNet"]
+    direction LR
+    AFW["Azure Firewall<br/>controlled egress · FQDN allow-list:<br/>atlassian.net · github.com only"]:::hub
+    PDNS["Private DNS zones<br/>for all private endpoints"]:::hub
+    ER["ExpressRoute or VPN<br/>corp connectivity"]:::hub
+    DDOS["DDoS Protection<br/>+ Azure Bastion for break-glass ops"]:::hub
+end
+
+subgraph LZ["AGENTIC SDLC LANDING ZONE — prod spoke VNet · Australia East · all PaaS behind private endpoints"]
+
+    subgraph INGZ["snet-apim — webhook and GenAI gateway"]
+        APIM["APIM Premium, zone redundant<br/>WEBHOOK POLICIES: HMAC-SHA256 / Atlassian JWT verify ·<br/>timestamp replay guard · JSON schema check ·<br/>dedupe on delivery id · per-source rate limit<br/>GENAI POLICIES: llm-token-limit per agent identity ·<br/>PTU-first load balance with PAYG spillover · emit-token-metric"]:::az
+    end
+
+    subgraph MSGZ["Eventing backbone"]
+        SBNS["Service Bus Premium<br/>q-jira-events · q-github-events · q-confluence-events ·<br/>q-agent-commands — sessions keyed on storyId ·<br/>duplicate detection window 24h"]:::az
+        DLQ["Dead-letter queues on every queue<br/>depth greater than 0 raises a P1 —<br/>nothing is ever dropped silently"]:::az
+    end
+
+    subgraph ORCHZ["snet-functions — orchestration"]
+        DF["Durable Functions, Elastic Premium<br/>one saga per story · waitForExternalEvent at gates ·<br/>durable timers: escalate 24h, park 72h ·<br/>compensation on failure"]:::az
+        WATCH["Watchdog function<br/>heartbeat monitor — no progress in N min<br/>marks run FAILED_STALE and posts to Jira"]:::az
+        COS["Cosmos DB<br/>run state · step ledger · idempotency store ·<br/>transactional outbox · gate decisions cache"]:::az
+    end
+
+    subgraph ACAZ["Container Apps Environment — snet-aca, internal only · Dapr sidecars · KEDA scale on queue depth"]
+        SCH["Agent Scheduler / Router"]:::agent
+        CODER["Coder Agent"]:::agent
+        QEA["QE Agent"]:::agent
+        DOA["DevOps Agent"]:::agent
+        CTX["Context Assembler<br/>builds L3 user prompt within token budget"]:::agent
+        REDIS["Azure Cache for Redis<br/>agent working memory, scoped per run"]:::agent
+    end
+
+    subgraph PROMPTZ["Prompt Engine — prompts as code"]
+        PREPO["Prompt registry<br/>Git repo · semver · eval-gated promotion"]:::agent
+        APPCFG["App Configuration<br/>pinned L1 System + L2 Meta versions per env"]:::agent
+        G0["GATE 0 — Prompt Lock<br/>prompt set frozen and SHA-256 hashed<br/>at run start, hashes to ledger"]:::gate
+    end
+
+    subgraph MCPZ["snet-mcp — MCP plane: sole tool path for agents"]
+        MGW["MCP Gateway — policy enforcement point<br/>Entra OAuth 2.1 · per-agent tool allow-list ·<br/>argument schema validation · quota per run ·<br/>GATE-AWARE: deploy-prod tool rejected unless<br/>Gate 3 approved in run state"]:::mcp
+        MATL["Atlassian MCP server<br/>Jira + Confluence tools"]:::mcp
+        MGH["GitHub MCP server<br/>repos · PRs · Actions dispatch — no merge tool"]:::mcp
+        MDBX["Databricks MCP server<br/>SQL · Jobs · Unity Catalog"]:::mcp
+        MSYN["Synapse MCP server<br/>custom adapter wrapper · pipelines · serverless SQL"]:::mcp
+    end
+
+    subgraph AIZ["AI services — private endpoints only"]
+        AOAI["Azure OpenAI<br/>model pool: code / reason / validation ·<br/>PTU baseline + PAYG spillover"]:::ai
+        ACS["Azure AI Content Safety<br/>Prompt Shields on inputs and tool outputs ·<br/>PII scrub · groundedness · protected-code check"]:::ai
+        AST["Deterministic validators<br/>AST parse · linters · secret scan<br/>on all generated code"]:::ai
+        AISRCH["Azure AI Search<br/>Confluence spec index for RAG"]:::ai
+    end
+
+    subgraph IDZ["Identity, secrets and supply chain"]
+        ENTRA["Entra ID<br/>one workload identity per agent and MCP server ·<br/>PIM for human roles · no shared credentials"]:::sec
+        KV["Key Vault, HSM-backed<br/>webhook secrets · SaaS app credentials ·<br/>auto-rotation"]:::sec
+        ACR["Container Registry<br/>signed images · Defender scan on push"]:::sec
+    end
+
+    subgraph OBSZ["Observability and audit"]
+        LOGA["App Insights + Log Analytics<br/>OTel traces spanning webhook to SaaS write ·<br/>correlation: traceparent + runId everywhere"]:::gov
+        GRAF["Managed Grafana<br/>run health · gate latency · DLQ · token burn"]:::gov
+        ALERT["Alert rules -> Action Groups<br/>exhaustive catalog — every failure mode paged"]:::gov
+        LED["Azure Confidential Ledger<br/>runs · prompt hashes · gate decisions ·<br/>every external write — tamper evident"]:::gov
+        WORM["Immutable Blob, WORM policy<br/>full prompt and completion transcripts · 7-year retention"]:::gov
+    end
+
+    subgraph FINZ["FinOps"]
+        METER["Token metering per run, agent, story<br/>from APIM emit-token-metric"]:::gov
+        BUD["Cost Management budgets ·<br/>anomaly alerts · hard per-run cap pauses run<br/>as PAUSED_BUDGET for human decision"]:::gov
+    end
+
+    subgraph DATAZ["Data plane — medallion on ADLS Gen2"]
+        EH["Event Hubs<br/>run, step, tool-call, token events"]:::data
+        BRZ["Bronze<br/>raw webhook envelopes · MCP audit stream ·<br/>full telemetry"]:::data
+        SLV["Silver<br/>conformed runs · steps · tool calls · token usage"]:::data
+        GLD["Gold<br/>DORA metrics · cost per story ·<br/>gate cycle times · agent quality KPIs"]:::data
+        DBX["Azure Databricks<br/>VNet-injected · Delta · Unity Catalog jobs"]:::data
+        SYN["Azure Synapse<br/>serverless SQL serving layer"]:::data
+        PUR["Microsoft Purview<br/>lineage · classification · no-PII attestation"]:::data
+        PBI["Power BI<br/>executive and audit dashboards"]:::data
+    end
+end
+
+subgraph GATEZ["HUMAN GATES — enforced in the systems of record AND at the MCP gateway"]
+    direction LR
+    G1["GATE 1 — PR review and merge<br/>GitHub branch protection + CODEOWNERS ·<br/>agent identities cannot merge"]:::gate
+    G2["GATE 2 — QE sign-off<br/>permissioned Jira transition"]:::gate
+    G3["GATE 3 — UAT / release approval<br/>permissioned Jira transition ·<br/>unlocks deploy-prod tool at MCP gateway"]:::gate
+end
+
+%% --- Webhook ingress and orchestration ---
+JIRA -- "signed webhooks" --> APIM
+GH -- "signed webhooks" --> APIM
+CONF -- "signed webhooks" --> APIM
+APIM --> SBNS
+SBNS --- DLQ
+SBNS --> DF
+DF <--> COS
+WATCH -. "scans heartbeats" .- COS
+DF -- "step commands via q-agent-commands" --> SCH
+SCH --> CODER & QEA & DOA
+CODER & QEA & DOA <--> REDIS
+
+%% --- Prompt engine ---
+PREPO --> APPCFG --> G0
+G0 -- "frozen L1 + L2 set" --> SCH
+AISRCH -- "spec retrieval" --> CTX
+CTX -- "L3 user prompt" --> SCH
+G0 -. "prompt hashes" .-> LED
+
+%% --- Model path with RAI guard ---
+CODER & QEA & DOA -- "LLM calls" --> APIM
+APIM -- "shielded, metered" --> AOAI
+ACS -. "pre and post scan" .- APIM
+CODER -. "generated code" .-> AST
+
+%% --- MCP tool path ---
+CODER & QEA & DOA -- "all tool calls" --> MGW
+MGW --> MATL & MGH & MDBX & MSYN
+MATL -. "controlled egress" .-> AFW
+MGH -. "controlled egress" .-> AFW
+AFW --> JIRA & CONF & GH
+MDBX --> DBX
+MSYN --> SYN
+
+%% --- Identity and secrets ---
+ENTRA -. "workload identity · OAuth 2.1" .-> MGW
+ENTRA -. "managed identities" .-> ACAZ
+KV -. "webhook secrets" .-> APIM
+ACR -. "signed images" .-> ACAZ
+
+%% --- Observability, audit, cost ---
+DF -- "OTel" --> LOGA
+MGW -- "OTel + audit" --> LOGA
+LOGA --- GRAF
+LOGA --> ALERT --> ONCALL
+MGW -. "tool-call audit" .-> LED
+DF -. "run and gate events" .-> LED
+APIM -- "full transcripts" --> WORM
+APIM -- "token metrics" --> METER --- BUD
+BUD -. "budget alerts" .-> ONCALL
+
+%% --- Data plane / medallion ---
+DF -- "run events" --> EH
+MGW -- "tool events" --> EH
+EH --> BRZ
+BRZ --> DBX
+DBX -- "refine" --> SLV
+SLV -- "aggregate" --> GLD
+GLD --> SYN --> PBI
+PUR -.- BRZ
+PUR -.- GLD
+
+%% --- Human gates ---
+GH === G1
+JIRA === G2
+JIRA === G3
+DF -. "gate request" .-> TEAMS
+TEAMS -. "notify with deep links" .-> HUM
+HUM --> G1 & G2 & G3
+G1 & G2 & G3 -- "decision webhooks resume saga" --> APIM
+G3 -. "unlock deploy-prod" .-> MGW

@@ -1,0 +1,99 @@
+%% ==========================================================================
+%% AGENTIC SDLC DELIVERY PLATFORM — HIGH-LEVEL ARCHITECTURE (Azure)
+%% Read top-to-bottom: events in -> governed autonomy -> evidence & insight out.
+%% Solid = runtime flow · Dotted = governance/control flow · Thick = human gate
+%% ==========================================================================
+flowchart TB
+
+classDef ext fill:#F1F5F9,stroke:#475569,stroke-width:1.5px,color:#0F172A
+classDef az fill:#EFF6FF,stroke:#1D4ED8,stroke-width:1.5px,color:#1E3A8A
+classDef agent fill:#FFF7ED,stroke:#C2410C,stroke-width:1.5px,color:#7C2D12
+classDef mcp fill:#F5F3FF,stroke:#6D28D9,stroke-width:1.5px,color:#4C1D95
+classDef ai fill:#ECFDF5,stroke:#047857,stroke-width:1.5px,color:#064E3B
+classDef data fill:#FEFCE8,stroke:#A16207,stroke-width:1.5px,color:#713F12
+classDef gov fill:#F0F9FF,stroke:#0369A1,stroke-width:1.5px,color:#0C4A6E
+classDef gate fill:#FEF2F2,stroke:#B91C1C,stroke-width:2px,color:#7F1D1D
+
+subgraph EXT["1 · EXTERNAL SYSTEMS OF RECORD"]
+    direction LR
+    JIRA["Jira<br/>Stories · Workflow · hosts Gates 2 and 3"]:::ext
+    CONF["Confluence<br/>Specs · Design docs"]:::ext
+    GH["GitHub<br/>Repos · PRs · Actions · hosts Gate 1"]:::ext
+end
+
+subgraph ING["2 · WEBHOOK INGRESS and ORCHESTRATION — Azure"]
+    direction LR
+    APIM["Azure API Management<br/>Webhook gateway: HMAC / JWT verify ·<br/>schema check · replay guard · dedupe · throttle"]:::az
+    SB["Service Bus Premium<br/>Per-source queues · sessions per storyId ·<br/>DLQ on every queue, depth alerted"]:::az
+    DF["Durable Functions<br/>SDLC saga orchestrator · parks at human gates ·<br/>SLA timers · compensation logic"]:::az
+    COS["Cosmos DB<br/>Run state · idempotency keys · outbox"]:::az
+end
+
+subgraph AGT["3 · AGENT RUNTIME — Azure Container Apps"]
+    direction LR
+    SCH["Agent Scheduler / Router"]:::agent
+    CODER["Coder Agent<br/>observe -> reason -> act"]:::agent
+    QEA["QE Agent<br/>observe -> reason -> act"]:::agent
+    DOA["DevOps Agent<br/>observe -> reason -> act"]:::agent
+    PST["PROMPT ENGINE — 3-layer stack, versioned<br/>L1 System: domain-neutral constitution, no PII ever<br/>L2 Meta: per-agent playbook + per-ticket scaffold<br/>L3 User: live ticket / spec / repo context<br/>GATE 0 · Prompt Lock — set frozen and hashed at run start"]:::agent
+end
+
+subgraph MCPL["4 · MCP CONNECTIVITY LAYER — the only path from agents to tools"]
+    direction LR
+    MGW["MCP Gateway<br/>Entra ID authZ · per-agent tool allow-lists ·<br/>gate-aware policy: prod tools unlock only after Gate 3 ·<br/>100 percent of calls audited"]:::mcp
+    MSRV["MCP Servers<br/>Atlassian MCP: Jira + Confluence · GitHub MCP ·<br/>Databricks MCP · Synapse MCP: custom adapter"]:::mcp
+end
+
+subgraph MODL["5 · MODEL and RAI LAYER"]
+    direction LR
+    RAI["RAI Guard — pre and post every call<br/>Azure AI Content Safety: Prompt Shields ·<br/>PII scrub · groundedness · protected-code check ·<br/>deterministic AST validation on generated code"]:::ai
+    AOAI["LLM Marketplace — Azure OpenAI<br/>Model router: code · reason · validation models ·<br/>PTU baseline + PAYG spillover via APIM GenAI policies"]:::ai
+end
+
+subgraph DP["6 · DATA PLANE — MEDALLION"]
+    direction LR
+    ADLS["ADLS Gen2<br/>Bronze · Silver · Gold"]:::data
+    DBX["Azure Databricks<br/>Delta · Jobs · Unity Catalog"]:::data
+    SYN["Azure Synapse<br/>Serverless SQL · Pipelines · BI serving"]:::data
+end
+
+subgraph XC["7 · CROSS-CUTTING GOVERNANCE"]
+    direction LR
+    OBS["Observability<br/>OpenTelemetry -> App Insights + Log Analytics ·<br/>watchdog heartbeats · exhaustive alert catalog"]:::gov
+    LED["Azure Confidential Ledger<br/>Tamper-evident record of runs, prompt hashes,<br/>gate decisions and every external write"]:::gov
+    FIN["FinOps<br/>Hard per-run token budget · APIM token limits ·<br/>chargeback tags · anomaly alerts"]:::gov
+end
+
+subgraph HGT["HUMAN GATES — mandatory, never bypassable by any agent"]
+    direction LR
+    G1["GATE 1<br/>PR review and merge<br/>GitHub branch protection + CODEOWNERS"]:::gate
+    G2["GATE 2<br/>QE sign-off<br/>permissioned Jira transition"]:::gate
+    G3["GATE 3<br/>UAT / release approval<br/>permissioned Jira transition"]:::gate
+    TEAMS["Microsoft Teams<br/>Adaptive-card approvals with deep links:<br/>Compliance · Security · Release"]:::gate
+end
+
+JIRA -- "signed webhooks" --> APIM
+GH -- "signed webhooks" --> APIM
+CONF -- "signed webhooks" --> APIM
+APIM --> SB --> DF
+DF <--> COS
+DF -- "dispatch step" --> SCH
+SCH --> CODER & QEA & DOA
+PST -. "frozen prompt set per run" .-> CODER & QEA & DOA
+CODER & QEA & DOA -- "every LLM call" --> RAI --> AOAI
+CODER & QEA & DOA -- "every tool call" --> MGW --> MSRV
+MSRV -- "audited reads and writes" --> JIRA & GH & CONF
+MSRV --> DBX & SYN
+DBX <--> ADLS
+SYN <--> ADLS
+DF -- "run and step events" --> OBS
+MGW -. "tool-call audit" .-> LED
+PST -. "prompt hashes" .-> LED
+AOAI -. "token metering" .-> FIN
+OBS -- "telemetry stream to Bronze" --> ADLS
+GH === G1
+JIRA === G2
+JIRA === G3
+DF -. "gate request" .-> TEAMS
+TEAMS -. "notify approvers, decide in system of record" .-> G1 & G2 & G3
+G1 & G2 & G3 -. "decision webhooks resume the saga" .-> APIM
